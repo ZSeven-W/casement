@@ -1,12 +1,13 @@
 use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use std::{mem, panic};
 
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Graphics::Gdi::{RedrawWindow, RDW_INTERNALPAINT};
 
 use crate::dpi::PhysicalSize;
 use crate::event::{Event, InnerSizeWriter, StartCause, WindowEvent};
@@ -35,6 +36,7 @@ pub(crate) struct EventLoopRunner<T: 'static> {
     last_events_cleared: Cell<Instant>,
     event_handler: EventHandler<T>,
     event_buffer: RefCell<VecDeque<BufferedEvent<T>>>,
+    pub(super) deferred_redraws: RefCell<BTreeSet<HWND>>,
 
     panic_error: Cell<Option<PanicError>>,
 }
@@ -72,6 +74,7 @@ impl<T> EventLoopRunner<T> {
             last_events_cleared: Cell::new(Instant::now()),
             event_handler: Cell::new(None),
             event_buffer: RefCell::new(VecDeque::new()),
+            deferred_redraws: RefCell::new(BTreeSet::new()),
         }
     }
 
@@ -114,7 +117,9 @@ impl<T> EventLoopRunner<T> {
             last_events_cleared: _,
             event_handler,
             event_buffer: _,
+            deferred_redraws,
         } = self;
+        deferred_redraws.borrow_mut().clear();
         interrupt_msg_dispatch.set(false);
         runner_state.set(RunnerState::Uninitialized);
         panic_error.set(None);
@@ -236,6 +241,10 @@ impl<T> EventLoopRunner<T> {
             event_handler(event);
 
             assert!(self.event_handler.replace(Some(event_handler)).is_none());
+
+            for window in self.deferred_redraws.take() {
+                unsafe { RedrawWindow(window, std::ptr::null(), 0, RDW_INTERNALPAINT) };
+            }
         });
     }
 
