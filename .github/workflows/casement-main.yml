@@ -1,0 +1,49 @@
+name: Casement main
+
+# The upstream winit matrix still runs on pull requests and master.
+# Exercise the fork's shipped targets on every integration into main.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: casement-main-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Desktop tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux window system development packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev
+      - run: cargo generate-lockfile
+      - run: cargo check --workspace --locked --all-targets
+      - run: cargo test --workspace --locked --lib --tests
+      - run: cargo test --workspace --locked --lib --tests --features serde
+      - run: cargo doc --workspace --locked --no-deps
+
+  web:
+    name: Browser build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: cargo build --workspace --target wasm32-unknown-unknown
